@@ -308,25 +308,96 @@ list(
 		)
 	),
 
+	# 6. LMTP Sensitivity Models -------------------------------------------------
+	tarchetypes::tar_map(
+		values = tibble::tibble(
+			scenario = c(
+				"nat",
+				"non_dis",
+				"mtp1",
+				"mtp2"
+			),
+			shift_func = rlang::syms(c(
+				"obs",
+				"non_dis",
+				"shift_p2",
+				"shift_p3"
+			)),
+			shift_label = c(
+				"Natural Course",
+				"No Disability",
+				"MTP 1: reduce up to 2 years",
+				"MTP 2: reduce up to 3 years"
+			)
+		),
+		names = scenario,
+
+		tar_target(
+			model_sen,
+			{
+				normalized_wts <- analytic_sen$svy_wt /
+					mean(analytic_sen$svy_wt)
+
+				est <- lmtp::lmtp_tmle(
+					data = lmtp_data_sen,
+					trt = tv_exposure,
+					outcome = "outcome",
+					cens = paste0("c_", waves),
+					baseline = baseline_covs,
+					time_vary = tv_covs,
+					shift = shift_func,
+					outcome_type = "binomial",
+					folds = folds,
+					learners_outcome = sl_lib,
+					learners_trt = sl_lib,
+					weights = normalized_wts,
+					control = lmtp::lmtp_control(
+						.trim = trim,
+						.learners_outcome_folds = SL_folds,
+						.learners_trt_folds = SL_folds
+					)
+				)
+				tibble::tibble(shift = shift_label, est = list(est))
+			}
+		)
+	),
+
+	# 7. Contrasts & Export ------------------------------------------------------
 	tar_target(
 		rr_results,
 		compute_rr_contrasts(
 			ref_model = model_nat,
-			# Pass whichever intervention models you want to test here:
 			model_non_dis,
 			model_mtp1,
 			model_mtp2
 		)
-	)
-	# ,
+	),
+	tar_target(
+		rr_results_csv,
+		{
+			file_path <- "output/risk_ratios_clean.csv"
+			readr::write_csv(rr_results, file_path)
+			file_path
+		},
+		format = "file"
+	),
 
-	# tar_target(
-	#   rr_results_csv,
-	#   {
-	#     file_path <- "output/risk_ratios_clean.csv"
-	#     readr::write_csv(rr_results, file_path)
-	#     file_path
-	#   },
-	#   format = "file"
-	# )
+	tar_target(
+		rr_results_sen,
+		compute_rr_contrasts(
+			ref_model = model_sen_nat,
+			model_sen_non_dis,
+			model_sen_mtp1,
+			model_sen_mtp2
+		)
+	),
+	tar_target(
+		rr_results_sen_csv,
+		{
+			file_path <- "output/risk_ratios_sen_clean.csv"
+			readr::write_csv(rr_results_sen, file_path)
+			file_path
+		},
+		format = "file"
+	)
 )
