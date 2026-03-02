@@ -1,0 +1,25 @@
+# Data and Targets
+_targets/
+data/
+*.RData
+*.rds
+*.dta
+
+# Gemini and Agent metadata
+.agent/
+GEMINI_files/
+GEMINI.md
+
+# R specific
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+.Rprofile
+.DS_Store
+
+# Logs
+*.log
+
+# Other
+paper/*.dmg
