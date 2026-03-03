@@ -2,7 +2,7 @@
 
 #' Process Raw Data
 #'
-#' Cleans raw data, applies basic recoding, and flags intermittent missingness.
+#' Cleans raw data, applies basic recoding, and explicitly defines censoring from ivwptn.
 #'
 #' @param data Raw dataframe
 #' @param base Integer indicating baseline wave
@@ -71,10 +71,31 @@ process_raw_data <- function(
 				~.x,
 				.names = "obs_{.col}"
 			),
+			
+			# Extract dropout pattern
+			p18 = substr(ivwptn, 18, 18),
+			p19 = substr(ivwptn, 19, 19),
+			p20 = substr(ivwptn, 20, 20),
+			p21 = substr(ivwptn, 21, 21),
+			p22 = substr(ivwptn, 22, 22),
+			last_wave_obs = dplyr::case_when(
+				p22 == "X" ~ 22,
+				p21 == "X" ~ 21,
+				p20 == "X" ~ 20,
+				p19 == "X" ~ 19,
+				p18 == "X" ~ 18,
+				TRUE ~ 17
+			),
+			C_18 = dplyr::if_else(last_wave_obs >= 19, 1, 0),
+			C_19 = dplyr::if_else(last_wave_obs >= 20, 1, 0),
+			C_20 = dplyr::if_else(last_wave_obs >= 21, 1, 0),
+			C_21 = dplyr::if_else(last_wave_obs >= 22, 1, 0),
+			C_22 = dplyr::if_else(last_wave_obs >= 22, 1, 0),
 
 			exclude_flag = FALSE,
 			exclude_reason = NA_character_
 		) |>
+		dplyr::select(-p18, -p19, -p20, -p21, -p22, -last_wave_obs) |>
 		dplyr::filter(long_wt > 0) |>
 		dplyr::mutate(
 			is_missing_baseline = dplyr::if_any(
@@ -88,28 +109,6 @@ process_raw_data <- function(
 			),
 			exclude_flag = dplyr::if_else(is_missing_baseline, TRUE, exclude_flag)
 		)
-
-	# Check Time-Varying Missingness wave by wave
-	for (w in base:end) {
-		cens_col <- paste0("C_", w)
-		current_tv_vars <- paste0(c(tv_var_stems, exposure_stem), w)
-
-		if (w == end) {
-			current_tv_vars <- c(current_tv_vars, "outcome")
-		}
-
-		data_processed <- data_processed |>
-			dplyr::mutate(
-				has_missing_in_wave = !!rlang::sym(cens_col) == 0 &
-					dplyr::if_any(dplyr::all_of(current_tv_vars), is.na),
-				exclude_reason = dplyr::if_else(
-					has_missing_in_wave & !exclude_flag,
-					paste0("Missing Wave ", w),
-					exclude_reason
-				),
-				exclude_flag = dplyr::if_else(has_missing_in_wave, TRUE, exclude_flag)
-			)
-	}
 
 	data_processed <- data_processed |>
 		dplyr::select(
@@ -425,32 +424,30 @@ fix_lmtp_censoring <- function(
 	data_fixed
 }
 
-#' Impute Missing Values for LMTP Data
+#' Impute Missing Values for LMTP Data using MICE
 #' @export
-impute_lmtp_data <- function(data) {
-	get_mode <- function(v) {
-		uniqv <- unique(na.omit(v))
-		if (length(uniqv) == 0) {
-			return(NA)
-		}
-		uniqv[which.max(tabulate(match(v, uniqv)))]
-	}
-
-	data |>
+impute_lmtp_data_mice <- function(data, m = 5, seed = 123) {
+	exclude_vars <- c("id", "psu", "strata", "wt", "svy_wt", "long_wt")
+	c_vars <- grep("^C_", names(data), value = TRUE)
+	obs_vars <- grep("^obs_", names(data), value = TRUE)
+	meta_cols <- intersect(c(exclude_vars, c_vars, obs_vars), names(data))
+	
+	data_meta <- data |> dplyr::select(dplyr::all_of(meta_cols))
+	data_imp <- data |> 
+		dplyr::select(-dplyr::any_of(meta_cols)) |>
 		dplyr::mutate(
 			dplyr::across(
-				tidyselect::where(is.numeric),
-				~ dplyr::if_else(
-					is.na(.),
-					tidyr::replace_na(median(., na.rm = TRUE), 0),
-					.
-				)
-			),
-			dplyr::across(
-				tidyselect::where(~ is.factor(.) || is.character(.)),
-				~ dplyr::if_else(is.na(.), get_mode(.), .)
+				tidyselect::where(is.character),
+				as.factor
 			)
 		)
+
+	# maxit = 1 to speed up convergence, sufficient for ML pipelines
+	imp <- mice::mice(data_imp, m = m, maxit = 1, seed = seed, printFlag = FALSE)
+
+	purrr::map(1:m, function(i) {
+		dplyr::bind_cols(data_meta, mice::complete(imp, i))
+	})
 }
 
 
@@ -461,46 +458,64 @@ impute_lmtp_data <- function(data) {
 #' @return A polished tibble of Risk Ratios and 95% CIs
 #' @export
 compute_rr_contrasts <- function(ref_model, ...) {
-	# 1. Bind the intervention targets passed via ... into a single dataframe
-	int_models <- dplyr::bind_rows(list(...))
+	int_list <- list(...)
 
-	# 2. Extract the actual lmtp object from the reference tibble
-	ref_obj <- ref_model$est[[1]]
+	res_list <- purrr::map(int_list, function(int_model) {
+		shift_label <- int_model$shift[1]
+		M <- nrow(ref_model)
+		
+		# For single imputation or single model
+		if (M == 1) {
+			contrast_obj <- lmtp::lmtp_contrast(obs = int_model$est[[1]], ref = ref_model$est[[1]], type = "rr")
+			rr_theta <- contrast_obj$estimates$estimate
+			rr_se <- contrast_obj$estimates$std.error
+			rr_low <- exp(log(rr_theta) - stats::qnorm(0.975) * (rr_se / rr_theta))
+			rr_high <- exp(log(rr_theta) + stats::qnorm(0.975) * (rr_se / rr_theta))
+			p_val <- contrast_obj$estimates$p.value
+		} else {
+			# Multiple imputation pooled via Rubin's rules on log scale
+			contrasts <- purrr::map2(int_model$est, ref_model$est, function(est_int, est_ref) {
+				lmtp::lmtp_contrast(obs = est_int, ref = est_ref, type = "rr")
+			})
+			
+			log_rr_m <- purrr::map_dbl(contrasts, ~ log(.x$estimates$estimate))
+			se_log_rr_m <- purrr::map_dbl(contrasts, ~ .x$estimates$std.error / .x$estimates$estimate)
+			
+			theta_bar <- mean(log_rr_m)
+			W <- mean(se_log_rr_m^2)
+			B <- stats::var(log_rr_m)
+			V_total <- W + (1 + 1/M) * B
+			se_pooled <- sqrt(V_total)
+			
+			rr_theta <- exp(theta_bar)
+			rr_low <- exp(theta_bar - stats::qnorm(0.975) * se_pooled)
+			rr_high <- exp(theta_bar + stats::qnorm(0.975) * se_pooled)
+			rr_se <- rr_theta * se_pooled # approximate SE on RR scale for output
+			
+			t_stat <- theta_bar / se_pooled
+			r <- (1 + 1/M) * B / W
+			df <- (M - 1) * (1 + 1/r)^2
+			p_val <- 2 * stats::pt(-abs(t_stat), df = df)
+		}
 
-	# 3. Calculate contrasts for each intervention
-	int_models |>
-		dplyr::mutate(
-			# Map lmtp_contrast over the intervention objects
-			contrast_obj = purrr::map(
-				est,
-				~ lmtp::lmtp_contrast(obs = .x, ref = ref_obj, type = "rr")
-			),
-
-			# Extract metrics from the nested 'estimates' dataframe
-			rr_theta = purrr::map_dbl(contrast_obj, ~ .x$estimates$estimate),
-			rr_se = purrr::map_dbl(contrast_obj, ~ .x$estimates$std.error),
-			# Recalculate CI on log scale (Delta Method) for more reliable bounds in ratios
-			rr_low = exp(log(rr_theta) - stats::qnorm(0.975) * (rr_se / rr_theta)),
-			rr_high = exp(log(rr_theta) + stats::qnorm(0.975) * (rr_se / rr_theta)),
-			p_val = purrr::map_dbl(contrast_obj, ~ .x$estimates$p.value),
-
-			# Format strings for a clean table output
-			rr_format = sprintf("%.3f", rr_theta),
-			ci_format = sprintf("(%.3f, %.3f)", rr_low, rr_high),
-			`RR (95% CI)` = paste(rr_format, ci_format),
-
-			# Format p-value (e.g., <0.001 or rounded)
-			`P-value` = dplyr::if_else(
-				p_val < 0.001,
-				"<0.001",
-				sprintf("%.3f", p_val)
-			)
-		) |>
-		# 4. Select and rename columns for the final output
-		dplyr::select(
-			Intervention = shift,
+		rr_format <- sprintf("%.3f", rr_theta)
+		ci_format <- sprintf("(%.3f, %.3f)", rr_low, rr_high)
+		
+		tibble::tibble(
+			Intervention = shift_label,
 			`Risk Ratio` = rr_theta,
 			`Std. Error` = rr_se,
-			`Formatted RR` = `RR (95% CI)`,
+			`Formatted RR` = paste(rr_format, ci_format),
+			`P-value` = dplyr::if_else(p_val < 0.001, "<0.001", sprintf("%.3f", p_val))
+		)
+	})
+
+	dplyr::bind_rows(res_list) |>
+		dplyr::select(
+			Intervention,
+			`Risk Ratio`,
+			`Std. Error`,
+			`Formatted RR`,
+			`P-value`
 		)
 }

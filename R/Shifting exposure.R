@@ -15,6 +15,7 @@ non_dis <- function(data, trt) {
 	rep(0, nrow(data))
 }
 
+
 # Dynamic Interventions (MTPs) -------------------------------------------------
 
 #' Smart Reduction of Disability Duration
@@ -43,7 +44,11 @@ shift_reduce_smart <- function(data, trt, n_to_remove) {
 
 	for (i in 1:nrow(data)) {
 		# Which waves (full wave numbers) had disability observed?
-		dis_waves <- as.numeric(gsub("\\D", "", obs_cols[which(obs_mat[i, ] == 1)]))
+		dis_waves <- as.numeric(gsub(
+			"\\D",
+			"",
+			obs_cols[which(obs_mat[i, ] == 1)]
+		))
 
 		# If the current wave wasn't a disability wave anyway, return 0
 		if (!(current_wave %in% dis_waves)) {

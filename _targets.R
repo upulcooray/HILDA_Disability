@@ -22,8 +22,8 @@ tar_option_set(
 )
 
 # Global Parameters
-trim <- 0.99 # density ratio trimming
-folds <- 2 # "outer" folds for cross-fitting
+trim <- 0.999 # density ratio trimming
+folds <- 5 # "outer" folds for cross-fitting
 SL_folds <- 2 # "inner" folds for super learning
 
 # Starting the list of targets -------------------------------------------------
@@ -40,13 +40,16 @@ list(
 	# 2. Analytic Datasets -------------------------------------------------------
 	tar_target(
 		analytic_df,
-		processed_list$analytic |> filter(age > 24 & age < 80)
+		processed_list$analytic |> dplyr::filter(age > 24 & age < 66)
 	),
 	tar_target(long_wts, processed_list$long_wts),
 	tar_target(svy_wts, processed_list$svy_wts),
 
-	# Sensitivity Analysis: Participants with Baseline Outcome = 1
-	tar_target(analytic_sen, analytic_df |> filter(baseline_outcome == 1)),
+	# Sensitivity Analysis: Participants with Baseline Outcome = 0
+	tar_target(
+		analytic_sen,
+		analytic_df |> dplyr::filter(baseline_outcome == 0)
+	),
 
 	# 3. Descriptive Summaries & Plots -------------------------------------------
 	tar_target(
@@ -72,11 +75,11 @@ list(
 			educ = "Highest Education",
 			country = "Country of Birth",
 			baseline_outcome = "Dental Attendance (Baseline)",
-			eq_inc_w18 = "Equivalised Income (Wave 17)",
-			emp_status_w18 = "Employment Status (Wave 17)",
-			remoteness_area_w17 = "Remoteness Area (Wave 17)",
-			marital_status_w18 = "Marital Status (Wave 17)",
-			disability_w18 = "Disability (Wave 17)",
+			eq_inc_w18 = "Equivalised Income (Wave 18)",
+			emp_status_w18 = "Employment Status (Wave 18)",
+			remoteness_area_w18 = "Remoteness Area (Wave 18)",
+			marital_status_w18 = "Marital Status (Wave 18)",
+			disability_w18 = "Disability (Wave 18)",
 			outcome = "Dental Attendance (Final Wave)"
 		)
 	),
@@ -166,7 +169,7 @@ list(
 		c(
 			"SL.glm",
 			"SL.gam",
-			"SL.ranger",
+			"SL.xgboost",
 			"SL.nnet"
 		)
 	),
@@ -183,9 +186,47 @@ list(
 		)
 	),
 
-	# Step B: Get raw LMTP data (this expands factors into dummies)
+	# Step B1: Impute analytic_df BEFORE dummy expansion using mice
 	tar_target(
-		lmtp_data_raw,
+		imputed_analytic_df_list,
+		{
+			# Only select variables we actually need for the model to speed up imputation
+			vars_to_keep <- c(
+				"id",
+				"wt",
+				"svy_wt",
+				"baseline_outcome",
+				"outcome",
+				paste0("C_", waves),
+				paste0("obs_disability_w", waves),
+				unname(unlist(lmtp_var_lists[c("baseline_covs", "tv_covs")])),
+				lmtp_var_lists$tv_exposure
+			)
+			df_sub <- analytic_df |> dplyr::select(dplyr::all_of(vars_to_keep))
+			impute_lmtp_data_mice(df_sub, m = 5)
+		},
+		iteration = "list"
+	),
+
+	# Step B2: Get raw LMTP data (this expands factors into dummies)
+	tar_target(
+		lmtp_data_list,
+		upultools::get_lmtp_data(
+			imputed_analytic_df_list,
+			covs = c(
+				unname(unlist(lmtp_var_lists[c("baseline_covs", "tv_covs")])),
+				lmtp_var_lists$tv_exposure,
+				"outcome",
+				paste0("C_", waves)
+			)
+		),
+		pattern = map(imputed_analytic_df_list),
+		iteration = "list"
+	),
+
+	# Step C: Re-identify vars on the dummy-expanded dataset using a template
+	tar_target(
+		lmtp_data_template,
 		upultools::get_lmtp_data(
 			analytic_df,
 			covs = c(
@@ -196,12 +237,10 @@ list(
 			)
 		)
 	),
-
-	# Step C: Re-identify vars on the dummy-expanded dataset
 	tar_target(
 		lmtp_expanded_var_lists,
 		clean_tmle_varlists(
-			lmtp_data_raw,
+			lmtp_data_template,
 			waves,
 			baseline_stems,
 			tv_stems,
@@ -212,46 +251,39 @@ list(
 	tar_target(tv_covs, lmtp_expanded_var_lists$tv_covs),
 	tar_target(tv_exposure, lmtp_expanded_var_lists$tv_exposure),
 
-	# Step D: Apply imputation and censoring fixes to the main data
-	# Note: get_lmtp_data lowercases columns, so we switch to "c_" here
+	# Step D: Do the same for sensitivity data
 	tar_target(
-		lmtp_data,
-		lmtp_data_raw |>
-			fix_lmtp_censoring(
-				paste0("c_", waves),
-				tv_covs,
-				tv_exposure,
-				"outcome"
-			) |>
-			impute_lmtp_data()
+		imputed_analytic_sen_list,
+		{
+			vars_to_keep <- c(
+				"id",
+				"wt",
+				"svy_wt",
+				"baseline_outcome",
+				"outcome",
+				paste0("C_", waves),
+				paste0("obs_disability_w", waves),
+				unname(unlist(lmtp_var_lists[c("baseline_covs", "tv_covs")])),
+				lmtp_var_lists$tv_exposure
+			)
+			df_sub <- analytic_sen |> dplyr::select(dplyr::all_of(vars_to_keep))
+			impute_lmtp_data_mice(df_sub, m = 5)
+		},
+		iteration = "list"
 	),
-
-	# Step E: Do the same for sensitivity data
 	tar_target(
-		lmtp_data_sen_raw,
+		lmtp_data_sen_list,
 		upultools::get_lmtp_data(
-			analytic_sen,
+			imputed_analytic_sen_list,
 			covs = c(
-				unname(unlist(lmtp_var_lists[c(
-					"baseline_covs",
-					"tv_covs"
-				)])),
+				unname(unlist(lmtp_var_lists[c("baseline_covs", "tv_covs")])),
 				lmtp_var_lists$tv_exposure,
 				"outcome",
 				paste0("C_", waves)
 			)
-		)
-	),
-	tar_target(
-		lmtp_data_sen,
-		lmtp_data_sen_raw |>
-			fix_lmtp_censoring(
-				paste0("c_", waves),
-				tv_covs,
-				tv_exposure,
-				"outcome"
-			) |>
-			impute_lmtp_data()
+		),
+		pattern = map(imputed_analytic_sen_list),
+		iteration = "list"
 	),
 
 	# 5. LMTP Models (Mapped over scenarios) -------------------------------------
@@ -259,18 +291,21 @@ list(
 		values = tibble::tibble(
 			scenario = c(
 				"nat",
+				"all_dis",
 				"non_dis",
 				"mtp1",
 				"mtp2"
 			),
 			shift_func = rlang::syms(c(
 				"obs",
+				"all_dis",
 				"non_dis",
 				"shift_p2",
 				"shift_p3"
 			)),
 			shift_label = c(
 				"Natural Course",
+				"All Disability",
 				"No Disability",
 				"MTP 1: reduce up to 2 years",
 				"MTP 2: reduce up to 3 years"
@@ -281,14 +316,13 @@ list(
 		tar_target(
 			model,
 			{
-				normalized_wts <- analytic_df$svy_wt /
-					mean(analytic_df$svy_wt)
+				normalized_wts <- analytic_df$svy_wt / mean(analytic_df$svy_wt)
 
 				est <- lmtp::lmtp_tmle(
-					data = lmtp_data,
+					data = lmtp_data_list,
 					trt = tv_exposure,
 					outcome = "outcome",
-					cens = paste0("c_", waves), # <-- Switch to lowercase "c_" here too
+					cens = paste0("c_", waves), # get_lmtp_data lowercases everything
 					baseline = baseline_covs,
 					time_vary = tv_covs,
 					shift = shift_func,
@@ -304,7 +338,8 @@ list(
 					)
 				)
 				tibble::tibble(shift = shift_label, est = list(est))
-			}
+			},
+			pattern = map(lmtp_data_list)
 		)
 	),
 
@@ -313,18 +348,21 @@ list(
 		values = tibble::tibble(
 			scenario = c(
 				"nat",
+				"all_dis",
 				"non_dis",
 				"mtp1",
 				"mtp2"
 			),
 			shift_func = rlang::syms(c(
 				"obs",
+				"all_dis",
 				"non_dis",
 				"shift_p2",
 				"shift_p3"
 			)),
 			shift_label = c(
 				"Natural Course",
+				"All Disability",
 				"No Disability",
 				"MTP 1: reduce up to 2 years",
 				"MTP 2: reduce up to 3 years"
@@ -339,7 +377,7 @@ list(
 					mean(analytic_sen$svy_wt)
 
 				est <- lmtp::lmtp_tmle(
-					data = lmtp_data_sen,
+					data = lmtp_data_sen_list,
 					trt = tv_exposure,
 					outcome = "outcome",
 					cens = paste0("c_", waves),
@@ -358,7 +396,8 @@ list(
 					)
 				)
 				tibble::tibble(shift = shift_label, est = list(est))
-			}
+			},
+			pattern = map(lmtp_data_sen_list)
 		)
 	),
 
@@ -367,6 +406,7 @@ list(
 		rr_results,
 		compute_rr_contrasts(
 			ref_model = model_nat,
+			model_all_dis,
 			model_non_dis,
 			model_mtp1,
 			model_mtp2
@@ -386,6 +426,7 @@ list(
 		rr_results_sen,
 		compute_rr_contrasts(
 			ref_model = model_sen_nat,
+			model_sen_all_dis,
 			model_sen_non_dis,
 			model_sen_mtp1,
 			model_sen_mtp2
