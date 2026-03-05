@@ -22,4 +22,4 @@ GEMINI.md
 *.log
 
 # Other
-paper/*.dmg
+paper/

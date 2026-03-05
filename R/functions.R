@@ -49,18 +49,28 @@ process_raw_data <- function(
 			),
 
 			age = !!rlang::sym(paste0("age_w", base)),
-			sex = dplyr::if_else(!!rlang::sym(paste0("sex_w", base)) == 1, "M", "F"),
+			sex = dplyr::if_else(
+				!!rlang::sym(paste0("sex_w", base)) == 1,
+				"M",
+				"F"
+			),
 			baseline_outcome = !!rlang::sym(paste0(outcome_stem, base)),
 
 			educ = clean_education(!!rlang::sym(paste0("edu_highest_w", base))),
 			country = clean_country(!!rlang::sym(paste0("country_w", base))),
 
-			dplyr::across(dplyr::starts_with("emp_status"), clean_employment_status),
+			dplyr::across(
+				dplyr::starts_with("emp_status"),
+				clean_employment_status
+			),
 			dplyr::across(
 				dplyr::starts_with("remoteness_area"),
 				clean_remoteness_area
 			),
-			dplyr::across(dplyr::starts_with("marital_status"), clean_marital_status),
+			dplyr::across(
+				dplyr::starts_with("marital_status"),
+				clean_marital_status
+			),
 
 			outcome = !!rlang::sym(paste0(outcome_stem, end)),
 			long_wt = !!rlang::sym(paste0("wlr", letters[base], letters[end])),
@@ -71,7 +81,7 @@ process_raw_data <- function(
 				~.x,
 				.names = "obs_{.col}"
 			),
-			
+
 			# Extract dropout pattern
 			p18 = substr(ivwptn, 18, 18),
 			p19 = substr(ivwptn, 19, 19),
@@ -107,7 +117,11 @@ process_raw_data <- function(
 				"Missing Baseline",
 				exclude_reason
 			),
-			exclude_flag = dplyr::if_else(is_missing_baseline, TRUE, exclude_flag)
+			exclude_flag = dplyr::if_else(
+				is_missing_baseline,
+				TRUE,
+				exclude_flag
+			)
 		)
 
 	data_processed <- data_processed |>
@@ -141,7 +155,9 @@ process_raw_data <- function(
 	analytic_clean <- data_processed |> dplyr::filter(!exclude_flag)
 	excluded_participants <- data_processed |> dplyr::filter(exclude_flag)
 	miss_compare_data <- data_processed |>
-		dplyr::mutate(status = dplyr::if_else(exclude_flag, "Excluded", "Included"))
+		dplyr::mutate(
+			status = dplyr::if_else(exclude_flag, "Excluded", "Included")
+		)
 
 	missing_table <- tibble::tribble(
 		~metric                     , ~count                                                            ,
@@ -207,18 +223,19 @@ plot_disability_scenarios <- function(
 	natural_plot <- df_subset |>
 		dplyr::select(id, dplyr::all_of(trt_cols)) |>
 		dplyr::mutate(scenario = "Natural Course")
-	p2_plot <- df_subset |> dplyr::select(id, dplyr::all_of(trt_cols))
-	p3_plot <- df_subset |> dplyr::select(id, dplyr::all_of(trt_cols))
+	
+	ipsi_05_plot <- df_subset |> dplyr::select(id, dplyr::all_of(trt_cols))
+	ipsi_075_plot <- df_subset |> dplyr::select(id, dplyr::all_of(trt_cols))
 
 	for (trt_node in trt_cols) {
-		p2_plot[[trt_node]] <- shift_p2(df_subset, trt_node)
-		p3_plot[[trt_node]] <- shift_p3(df_subset, trt_node)
+		ipsi_05_plot[[trt_node]] <- shift_ipsi_05(df_subset, trt_node)
+		ipsi_075_plot[[trt_node]] <- shift_ipsi_075(df_subset, trt_node)
 	}
 
-	p2_plot <- p2_plot |> dplyr::mutate(scenario = "Policy: Remove Up to 2")
-	p3_plot <- p3_plot |> dplyr::mutate(scenario = "Policy: Remove Up to 3")
+	ipsi_05_plot <- ipsi_05_plot |> dplyr::mutate(scenario = "Policy: IPSI 0.5")
+	ipsi_075_plot <- ipsi_075_plot |> dplyr::mutate(scenario = "Policy: IPSI 0.75")
 
-	df_combined_plot <- dplyr::bind_rows(natural_plot, p2_plot, p3_plot) |>
+	df_combined_plot <- dplyr::bind_rows(natural_plot, ipsi_05_plot, ipsi_075_plot) |>
 		tidyr::pivot_longer(
 			cols = dplyr::all_of(trt_cols),
 			names_to = "wave",
@@ -230,8 +247,8 @@ plot_disability_scenarios <- function(
 				scenario,
 				levels = c(
 					"Natural Course",
-					"Policy: Remove Up to 2",
-					"Policy: Remove Up to 3"
+					"Policy: IPSI 0.75",
+					"Policy: IPSI 0.5"
 				)
 			),
 			id = factor(id, levels = sample_ids)
@@ -426,30 +443,6 @@ fix_lmtp_censoring <- function(
 
 #' Impute Missing Values for LMTP Data using MICE
 #' @export
-impute_lmtp_data_mice <- function(data, m = 5, seed = 123) {
-	exclude_vars <- c("id", "psu", "strata", "wt", "svy_wt", "long_wt")
-	c_vars <- grep("^C_", names(data), value = TRUE)
-	obs_vars <- grep("^obs_", names(data), value = TRUE)
-	meta_cols <- intersect(c(exclude_vars, c_vars, obs_vars), names(data))
-	
-	data_meta <- data |> dplyr::select(dplyr::all_of(meta_cols))
-	data_imp <- data |> 
-		dplyr::select(-dplyr::any_of(meta_cols)) |>
-		dplyr::mutate(
-			dplyr::across(
-				tidyselect::where(is.character),
-				as.factor
-			)
-		)
-
-	# maxit = 1 to speed up convergence, sufficient for ML pipelines
-	imp <- mice::mice(data_imp, m = m, maxit = 1, seed = seed, printFlag = FALSE)
-
-	purrr::map(1:m, function(i) {
-		dplyr::bind_cols(data_meta, mice::complete(imp, i))
-	})
-}
-
 
 #' Compute Risk Ratio Contrasts for Individual LMTP Targets
 #'
@@ -463,50 +456,73 @@ compute_rr_contrasts <- function(ref_model, ...) {
 	res_list <- purrr::map(int_list, function(int_model) {
 		shift_label <- int_model$shift[1]
 		M <- nrow(ref_model)
-		
+
 		# For single imputation or single model
 		if (M == 1) {
-			contrast_obj <- lmtp::lmtp_contrast(obs = int_model$est[[1]], ref = ref_model$est[[1]], type = "rr")
+			contrast_obj <- lmtp::lmtp_contrast(
+				obs = int_model$est[[1]],
+				ref = ref_model$est[[1]],
+				type = "rr"
+			)
 			rr_theta <- contrast_obj$estimates$estimate
 			rr_se <- contrast_obj$estimates$std.error
-			rr_low <- exp(log(rr_theta) - stats::qnorm(0.975) * (rr_se / rr_theta))
-			rr_high <- exp(log(rr_theta) + stats::qnorm(0.975) * (rr_se / rr_theta))
+			rr_low <- exp(
+				log(rr_theta) - stats::qnorm(0.975) * (rr_se / rr_theta)
+			)
+			rr_high <- exp(
+				log(rr_theta) + stats::qnorm(0.975) * (rr_se / rr_theta)
+			)
 			p_val <- contrast_obj$estimates$p.value
 		} else {
 			# Multiple imputation pooled via Rubin's rules on log scale
-			contrasts <- purrr::map2(int_model$est, ref_model$est, function(est_int, est_ref) {
-				lmtp::lmtp_contrast(obs = est_int, ref = est_ref, type = "rr")
-			})
-			
+			contrasts <- purrr::map2(
+				int_model$est,
+				ref_model$est,
+				function(est_int, est_ref) {
+					lmtp::lmtp_contrast(
+						obs = est_int,
+						ref = est_ref,
+						type = "rr"
+					)
+				}
+			)
+
 			log_rr_m <- purrr::map_dbl(contrasts, ~ log(.x$estimates$estimate))
-			se_log_rr_m <- purrr::map_dbl(contrasts, ~ .x$estimates$std.error / .x$estimates$estimate)
-			
+			se_log_rr_m <- purrr::map_dbl(
+				contrasts,
+				~ .x$estimates$std.error / .x$estimates$estimate
+			)
+
 			theta_bar <- mean(log_rr_m)
 			W <- mean(se_log_rr_m^2)
 			B <- stats::var(log_rr_m)
-			V_total <- W + (1 + 1/M) * B
+			V_total <- W + (1 + 1 / M) * B
 			se_pooled <- sqrt(V_total)
-			
+
 			rr_theta <- exp(theta_bar)
 			rr_low <- exp(theta_bar - stats::qnorm(0.975) * se_pooled)
 			rr_high <- exp(theta_bar + stats::qnorm(0.975) * se_pooled)
 			rr_se <- rr_theta * se_pooled # approximate SE on RR scale for output
-			
+
 			t_stat <- theta_bar / se_pooled
-			r <- (1 + 1/M) * B / W
-			df <- (M - 1) * (1 + 1/r)^2
+			r <- (1 + 1 / M) * B / W
+			df <- (M - 1) * (1 + 1 / r)^2
 			p_val <- 2 * stats::pt(-abs(t_stat), df = df)
 		}
 
 		rr_format <- sprintf("%.3f", rr_theta)
 		ci_format <- sprintf("(%.3f, %.3f)", rr_low, rr_high)
-		
+
 		tibble::tibble(
 			Intervention = shift_label,
 			`Risk Ratio` = rr_theta,
 			`Std. Error` = rr_se,
 			`Formatted RR` = paste(rr_format, ci_format),
-			`P-value` = dplyr::if_else(p_val < 0.001, "<0.001", sprintf("%.3f", p_val))
+			`P-value` = dplyr::if_else(
+				p_val < 0.001,
+				"<0.001",
+				sprintf("%.3f", p_val)
+			)
 		)
 	})
 
