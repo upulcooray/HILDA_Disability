@@ -36,7 +36,7 @@ list(
 		format = "file"
 	),
 	tar_target(working_df, readRDS(file = df_file)),
-	tar_target(processed_list, process_raw_data(working_df)),
+	tar_target(processed_list, process_cohort_data(working_df, base = 18, end = 22)),
 
 	# 2. Analytic Datasets -------------------------------------------------------
 	tar_target(
@@ -413,10 +413,30 @@ list(
 		)
 	),
 	tar_target(
+		add_results,
+		compute_rr_contrasts(
+			ref_model = model_nat,
+			model_all_dis,
+			model_non_dis,
+			model_ipsi_05,
+			model_ipsi_075,
+			type = "additive"
+		)
+	),
+	tar_target(
 		rr_results_csv,
 		{
 			file_path <- "output/risk_ratios_clean.csv"
 			readr::write_csv(rr_results, file_path)
+			file_path
+		},
+		format = "file"
+	),
+	tar_target(
+		add_results_csv,
+		{
+			file_path <- "output/risk_differences_clean.csv"
+			readr::write_csv(add_results, file_path)
 			file_path
 		},
 		format = "file"
@@ -433,10 +453,30 @@ list(
 		)
 	),
 	tar_target(
+		add_results_sen,
+		compute_rr_contrasts(
+			ref_model = model_sen_nat,
+			model_sen_all_dis,
+			model_sen_non_dis,
+			model_sen_ipsi_05,
+			model_sen_ipsi_075,
+			type = "additive"
+		)
+	),
+	tar_target(
 		rr_results_sen_csv,
 		{
 			file_path <- "output/risk_ratios_sen_clean.csv"
 			readr::write_csv(rr_results_sen, file_path)
+			file_path
+		},
+		format = "file"
+		),
+	tar_target(
+		add_results_sen_csv,
+		{
+			file_path <- "output/risk_differences_sen_clean.csv"
+			readr::write_csv(add_results_sen, file_path)
 			file_path
 		},
 		format = "file"
@@ -586,10 +626,30 @@ list(
 		)
 		),
 		tar_target(
+		add_results_14_18,
+		compute_rr_contrasts(
+		ref_model = model_14_18_nat,
+		model_14_18_all_dis,
+		model_14_18_non_dis,
+		model_14_18_ipsi_05,
+		model_14_18_ipsi_075,
+		type = "additive"
+		)
+		),
+		tar_target(
 		rr_results_14_18_csv,
 		{
 		file_path <- "output/risk_ratios_14_18_clean.csv"
 		readr::write_csv(rr_results_14_18, file_path)
+		file_path
+		},
+		format = "file"
+		),
+		tar_target(
+		add_results_14_18_csv,
+		{
+		file_path <- "output/risk_differences_14_18_clean.csv"
+		readr::write_csv(add_results_14_18, file_path)
 		file_path
 		},
 		format = "file"

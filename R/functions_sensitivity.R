@@ -1,30 +1,3 @@
-#' Impute Missing Values for LMTP Data using MICE
-#' @export
-impute_lmtp_data_mice <- function(data, m = 5, maxit = 5, seed = 123) {
-	# Identify meta columns to exclude from imputation but keep in data
-	exclude_vars <- c("id", "psu", "strata", "wt", "svy_wt", "long_wt")
-	c_vars <- grep("^C_", names(data), value = TRUE, ignore.case = TRUE)
-	obs_vars <- grep("^obs_", names(data), value = TRUE)
-	meta_cols <- intersect(c(exclude_vars, c_vars, obs_vars), names(data))
-
-	data_meta <- data |> dplyr::select(dplyr::all_of(meta_cols))
-	data_imp_subset <- data |>
-		dplyr::select(-dplyr::any_of(meta_cols)) |>
-		dplyr::mutate(
-			dplyr::across(
-				tidyselect::where(is.character),
-				as.factor
-			)
-		)
-
-	imp <- mice::mice(data_imp_subset, m = m, maxit = maxit, seed = seed, printFlag = FALSE)
-
-	# Return a list of completed datasets with meta columns rejoined
-	purrr::map(1:m, function(i) {
-		completed <- mice::complete(imp, i)
-		dplyr::bind_cols(completed, data_meta)
-	})
-}
 
 #' Process Cohort Data (Dynamic Wave Range)
 #' @export
@@ -159,10 +132,31 @@ process_cohort_data <- function(
 		dplyr::bind_cols(svy_wt = as.vector(svy$prob))
 
 	analytic_clean <- data_processed |> dplyr::filter(!exclude_flag)
+	excluded_participants <- data_processed |> dplyr::filter(exclude_flag)
+	miss_compare_data <- data_processed |>
+		dplyr::mutate(
+			status = dplyr::if_else(exclude_flag, "Excluded", "Included")
+		)
+
+	missing_table <- tibble::tribble(
+		~metric                     , ~count                                                            ,
+		"Original N"                , nrow(data)                                                        ,
+		"Zero Longitudinal Weights" , nrow(data) - (nrow(analytic_clean) + nrow(excluded_participants)) ,
+		"Excluded (Missing Data)"   , nrow(excluded_participants)                                       ,
+		"Final Analytic N"          , nrow(analytic_clean)
+	)
+
+	all_covs <- c(
+		baseline_vars,
+		unlist(purrr::map(base:end, ~ paste0(tv_var_stems, .x)))
+	)
 
 	list(
 		analytic = analytic_clean,
-		all_covariates = c(baseline_vars, unlist(purrr::map(base:end, ~ paste0(tv_var_stems, .x)))),
+		excluded = excluded_participants,
+		miss_comparison_df = miss_compare_data,
+		missing_summary = missing_table,
+		all_covariates = all_covs,
 		long_wts = analytic_clean$wt,
 		svy_wts = analytic_clean$svy_wt
 	)

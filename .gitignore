@@ -1,25 +1,16 @@
-# Data and Targets
-_targets/
-data/
-*.RData
-*.rds
-*.dta
+# Ignore everything by default
+/*
 
-# Gemini and Agent metadata
-.agent/
-GEMINI_files/
-GEMINI.md
+# Explicitly allow core pipeline files
+!/.gitignore
+!/_targets.R
+!/R/
 
-# R specific
-.Rhistory
-.RData
-.Ruserdata
-.Rproj.user/
-.Rprofile
-.DS_Store
+# Ensure contents of R/ are tracked
+!/R/**
 
-# Logs
-*.log
-
-# Other
-paper/
+# Specifically re-ignore system/temp files that might slip into R/
+**/.DS_Store
+**/.Rhistory
+**/.RData
+**/Thumbs.db
