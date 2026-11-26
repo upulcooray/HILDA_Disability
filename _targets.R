@@ -406,8 +406,8 @@ list(
 				"Natural Course",
 				"All Disability",
 				"No Disability",
-				"IPSI 0.5 (50% reduction in odds)",
-				"IPSI 0.75 (25% reduction in odds)"
+				"IPSI 0.5 (50% reduction in probability)",
+				"IPSI 0.75 (25% reduction in probability)"
 			)
 		),
 		names = scenario,
@@ -634,8 +634,8 @@ list(
 				"Natural Course",
 				"All Disability",
 				"No Disability",
-				"IPSI 0.5 (50% reduction in odds)",
-				"IPSI 0.75 (25% reduction in odds)"
+				"IPSI 0.5 (50% reduction in probability)",
+				"IPSI 0.75 (25% reduction in probability)"
 			)
 		),
 		names = scenario,

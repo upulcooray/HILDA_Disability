@@ -89,9 +89,9 @@ plot_disability_scenarios <- function(
 
 	# Label the shifted scenarios
 	ipsi_05_plot <- ipsi_05_plot |>
-		dplyr::mutate(scenario = "50% reduction in odds of disability")
+		dplyr::mutate(scenario = "50% reduction in probability of disability")
 	ipsi_075_plot <- ipsi_075_plot |>
-		dplyr::mutate(scenario = "25% reduction in odds of disability")
+		dplyr::mutate(scenario = "25% reduction in probability of disability")
 
 	# Combine all three scenarios and pivot to long format for ggplot
 	df_combined_plot <- dplyr::bind_rows(
@@ -111,8 +111,8 @@ plot_disability_scenarios <- function(
 				scenario,
 				levels = c(
 					"Natural Course",
-					"25% reduction in odds of disability",
-					"50% reduction in odds of disability"
+					"25% reduction in probability of disability",
+					"50% reduction in probability of disability"
 				)
 			),
 			id = factor(id, levels = sample_ids)
