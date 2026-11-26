@@ -302,7 +302,7 @@ list(
 				lmtp_var_lists$tv_exposure
 			)
 			df_sub <- analytic_df |> dplyr::select(dplyr::all_of(vars_to_keep))
-			impute_lmtp_data_mice(df_sub, m = 5)
+			impute_lmtp_data_mice(df_sub, m = 10)
 		},
 		iteration = "list"
 	),
@@ -366,7 +366,7 @@ list(
 				lmtp_var_lists$tv_exposure
 			)
 			df_sub <- analytic_sen |> dplyr::select(dplyr::all_of(vars_to_keep))
-			impute_lmtp_data_mice(df_sub, m = 5)
+			impute_lmtp_data_mice(df_sub, m = 10)
 		},
 		iteration = "list"
 	),

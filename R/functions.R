@@ -421,7 +421,7 @@ create_exposure_table1_flextable <- function(table_data) {
 }
 
 # Impute Missing Values for LMTP Data using MICE
-impute_lmtp_data_mice <- function(data, m = 5, maxit = 5, seed = 123) {
+impute_lmtp_data_mice <- function(data, m = 10, maxit = 5, seed = 123) {
 	# Separate metadata (IDs, weights, censoring) that should not be imputed
 	exclude_vars <- c("id", "psu", "strata", "wt", "svy_wt", "long_wt")
 	c_vars <- grep("^C_", names(data), value = TRUE, ignore.case = TRUE)
