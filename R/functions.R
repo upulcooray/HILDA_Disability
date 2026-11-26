@@ -23,6 +23,38 @@ create_disability_summary <- function(data, trt_cols) {
 		)
 }
 
+# Create participant flow table across waves
+create_wave_flow_table <- function(data, baseline_wave, final_wave) {
+	if (final_wave <= baseline_wave) {
+		stop("`final_wave` must be greater than `baseline_wave`.")
+	}
+
+	censor_cols <- paste0("C_", baseline_wave:(final_wave - 1))
+	missing_censor_cols <- setdiff(censor_cols, names(data))
+	if (length(missing_censor_cols) > 0) {
+		stop(
+			"Missing censoring columns: ",
+			paste(missing_censor_cols, collapse = ", ")
+		)
+	}
+
+	baseline_n <- nrow(data)
+	waves <- baseline_wave:final_wave
+	n_present <- c(
+		baseline_n,
+		purrr::map_int(censor_cols, ~sum(data[[.x]] == 1, na.rm = TRUE))
+	)
+	n_censored <- c(NA_integer_, head(n_present, -1) - tail(n_present, -1))
+
+	tibble::tibble(
+		wave = waves,
+		n_present = n_present,
+		retained_pct = round(100 * n_present / baseline_n, 1),
+		n_censored_since_previous_wave = n_censored,
+		censored_since_previous_wave_pct = round(100 * n_censored / baseline_n, 1)
+	)
+}
+
 # Plot Disability Scenarios
 plot_disability_scenarios <- function(
 	data,
@@ -115,11 +147,12 @@ plot_disability_scenarios <- function(
 # Clean TMLE Variable Lists
 clean_tmle_varlists <- function(
 	data,
-	waves = 17:21,
+	waves = 18:21,
 	baseline_stems = c("age", "sex", "educ", "country"),
 	tv_stems = c(
 		"eq_inc_w",
-		"emp_status_w",
+		"emp_status_w"
+		,
 		"remoteness_area_w",
 		"marital_status_w"
 	),
@@ -133,7 +166,7 @@ clean_tmle_varlists <- function(
 		~stringr::str_detect(.x, paste0("^", baseline_stems, collapse = "|"))
 	)
 
-	# Group time-varying covariates by wave
+	# Group time-varying covariates by wave (should exclude the outcome assessment wave)
 	tv <- purrr::map(waves, function(wave) {
 		combined_pattern <- paste(paste0(tv_stems, wave), collapse = "|")
 		purrr::keep(all_vars, ~stringr::str_detect(.x, combined_pattern))
@@ -162,19 +195,39 @@ create_weighted_table1 <- function(
 	outcome_var,
 	vars,
 	weight_var = "wt",
-	var_labels = NULL
+	var_labels = NULL,
+	include_ci = TRUE,
+	missing_group_label = "Censored",
+	by_value_labels = NULL
 ) {
-	# Ensure factors are set and explicitly label censored observations
+	by_chr <- dplyr::if_else(
+		is.na(data[[outcome_var]]),
+		missing_group_label,
+		as.character(data[[outcome_var]])
+	)
+	by_levels <- unique(by_chr)
+	if (is.null(by_value_labels)) {
+		default_levels <- c("0", "1", missing_group_label)
+		if (all(by_levels %in% default_levels)) {
+			by_levels <- default_levels[default_levels %in% by_levels]
+		} else {
+			by_levels <- sort(by_levels)
+		}
+		by_labels <- by_levels
+	} else {
+		by_levels <- names(by_value_labels)
+		by_levels <- by_levels[by_levels %in% by_chr]
+		by_labels <- unname(by_value_labels[by_levels])
+	}
+
+	# Ensure factors are set and explicitly label missing/censored observations
 	data_clean <- data |>
 		dplyr::mutate(
 			dplyr::across(tidyselect::where(is.character), as.factor),
 			!!rlang::sym(outcome_var) := factor(
-				dplyr::if_else(
-					is.na(!!rlang::sym(outcome_var)),
-					"Censored",
-					as.character(!!rlang::sym(outcome_var))
-				),
-				levels = c("0", "1", "Censored")
+				by_chr,
+				levels = by_levels,
+				labels = by_labels
 			)
 		)
 
@@ -216,29 +269,155 @@ create_weighted_table1 <- function(
 				gtsummary::all_categorical() ~ "{p}%",
 				gtsummary::all_continuous() ~ "{mean} ({sd})"
 			),
+			digits = list(
+				gtsummary::all_categorical() ~ 1
+			),
 			missing = "no"
-		) |>
-		gtsummary::add_ci(pattern = "{stat} ({ci})") |>
+		)
+
+	if (isTRUE(include_ci)) {
+		tb1 <- tb1 |>
+			gtsummary::add_ci(pattern = "{stat} ({ci})")
+	}
+
+	tb1 <- tb1 |>
 		gtsummary::modify_header(label = "**Variable**") |>
 		gtsummary::bold_labels()
 
 	# Convert to tibble and append sample sizes to column headers
 	res <- gtsummary::as_tibble(tb1)
 
-	n_0 <- sum(data_clean[[outcome_var]] == "0", na.rm = TRUE)
-	n_1 <- sum(data_clean[[outcome_var]] == "1", na.rm = TRUE)
-	n_cens <- sum(data_clean[[outcome_var]] == "Censored", na.rm = TRUE)
+	n_by <- purrr::map_int(
+		by_labels,
+		~sum(data_clean[[outcome_var]] == .x, na.rm = TRUE)
+	)
 
-	if (ncol(res) == 4) {
+	if (ncol(res) == length(by_labels) + 1) {
 		colnames(res) <- c(
 			"Variable",
-			paste0("0 (N=", prettyNum(n_0, big.mark = ","), ")"),
-			paste0("1 (N=", prettyNum(n_1, big.mark = ","), ")"),
-			paste0("Censored (N=", prettyNum(n_cens, big.mark = ","), ")")
+			paste0(
+				by_labels,
+				" (N=",
+				prettyNum(n_by, big.mark = ","),
+				")"
+			)
 		)
 	}
 
 	res
+}
+
+# Create weighted descriptive table stratified by wave-specific disability.
+create_weighted_exposure_table1 <- function(
+	data,
+	exposure_var,
+	vars,
+	weight_var = "wt",
+	var_labels = NULL
+) {
+	create_weighted_table1(
+		data = data |>
+			dplyr::filter(!is.na(.data[[exposure_var]])),
+		outcome_var = exposure_var,
+		vars = setdiff(vars, exposure_var),
+		weight_var = weight_var,
+		var_labels = var_labels,
+		include_ci = FALSE,
+		missing_group_label = "Missing exposure",
+		by_value_labels = c(
+			"0" = "No disability",
+			"1" = "Disability",
+			"Missing exposure" = "Missing exposure"
+		)
+	)
+}
+
+create_weighted_exposure_table1_by_wave <- function(
+	data,
+	waves,
+	var_labels = NULL,
+	weight_var = "wt"
+) {
+	wave_tables <- purrr::map(waves, function(wave) {
+		exposure_var <- paste0("disability_w", wave)
+		wave_vars <- c(
+			"age",
+			"sex",
+			"educ",
+			"country",
+			"baseline_outcome",
+			paste0("eq_inc_w", wave),
+			paste0("emp_status_w", wave),
+			paste0("remoteness_area_w", wave),
+			paste0("marital_status_w", wave)
+		)
+
+		wave_table <- create_weighted_exposure_table1(
+			data = data,
+			exposure_var = exposure_var,
+			vars = wave_vars,
+			weight_var = weight_var,
+			var_labels = var_labels
+		)
+
+		no_dis_n <- sub(".*\\(N=([^)]*)\\).*", "\\1", names(wave_table)[2])
+		dis_n <- sub(".*\\(N=([^)]*)\\).*", "\\1", names(wave_table)[3])
+		names(wave_table)[2:3] <- c("No disability", "Disability")
+
+		dplyr::bind_rows(
+			tibble::tibble(
+				Variable = "N",
+				`No disability` = no_dis_n,
+				Disability = dis_n
+			),
+			wave_table
+		) |>
+			dplyr::mutate(
+				Variable = dplyr::case_when(
+					stringr::str_detect(Variable, "Equivalised Income") ~
+						"__Equivalised Income__",
+					stringr::str_detect(Variable, "Employment Status") ~
+						"__Employment Status__",
+					stringr::str_detect(Variable, "Remoteness Area") ~
+						"__Remoteness Area__",
+					stringr::str_detect(Variable, "Marital Status") ~
+						"__Marital Status__",
+					TRUE ~ Variable
+				)
+			) |>
+			dplyr::rename(
+				!!paste0("Wave ", wave, " - No disability") := `No disability`,
+				!!paste0("Wave ", wave, " - Disability") := Disability
+			)
+	})
+
+	purrr::reduce(wave_tables, dplyr::full_join, by = "Variable")
+}
+
+create_exposure_table1_flextable <- function(table_data) {
+	header_map <- tibble::tibble(
+		col_keys = names(table_data),
+		wave = dplyr::if_else(
+			col_keys == "Variable",
+			"",
+			sub(" - .*", "", col_keys)
+		),
+		group = dplyr::if_else(
+			col_keys == "Variable",
+			"Variable",
+			sub(".* - ", "", col_keys)
+		)
+	)
+
+	flextable::flextable(table_data) |>
+		flextable::set_header_df(mapping = header_map, key = "col_keys") |>
+		flextable::merge_h(part = "header") |>
+		flextable::theme_booktabs() |>
+		flextable::fontsize(size = 8, part = "all") |>
+		flextable::bold(part = "header") |>
+		flextable::align(align = "center", part = "all") |>
+		flextable::align(j = 1, align = "left", part = "all") |>
+		flextable::autofit()
 }
 
 # Impute Missing Values for LMTP Data using MICE
@@ -391,4 +570,31 @@ compute_rr_contrasts <- function(ref_model, ..., type = "rr") {
 	})
 
 	dplyr::bind_rows(res_list)
+}
+
+
+# Pool a Function of LMTP Estimates Across Imputations
+# f receives one lmtp fit per regime for a single imputation and returns an influence-function
+# estimate (arithmetic on fit$estimate propagates the delta-method variance); Rubin's rules pool.
+pool_ife <- function(f, ...) {
+	per_imp <- purrr::pmap(list(...), function(...) {
+		fits <- purrr::map(list(...), ~.x$est[[1]])
+		ife_est <- f(fits)
+		tibble::tibble(est = ife_est@x, var = ife_est@std_error^2)
+	}) |>
+		dplyr::bind_rows()
+	M <- nrow(per_imp)
+	theta_bar <- mean(per_imp$est)
+	se_pooled <- sqrt(mean(per_imp$var) + (1 + 1 / M) * stats::var(per_imp$est))
+	tibble::tibble(
+		estimate = theta_bar,
+		std_error = se_pooled,
+		conf_low = theta_bar - stats::qnorm(0.975) * se_pooled,
+		conf_high = theta_bar + stats::qnorm(0.975) * se_pooled
+	)
+}
+
+# Split a Pooled Model Tibble into Single-Imputation Rows
+split_imputations <- function(model) {
+	purrr::map(seq_len(nrow(model)), ~model[.x, ])
 }

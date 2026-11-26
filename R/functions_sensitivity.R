@@ -86,7 +86,6 @@ process_cohort_data <- function(
 	for (w in base:(end - 1)) {
 		data_processed[[paste0("C_", w)]] <- dplyr::if_else(data_processed$last_wave_obs > w, 1, 0)
 	}
-	data_processed[[paste0("C_", end)]] <- dplyr::if_else(data_processed$last_wave_obs == end, 1, 0)
 
 	data_processed <- data_processed |>
 		dplyr::filter(long_wt > 0) |>
@@ -109,14 +108,14 @@ process_cohort_data <- function(
 			wt = long_wt,
 			dplyr::all_of(baseline_vars),
 			baseline_outcome,
-			dplyr::all_of(paste0("disability_w", base:end)),
-			dplyr::all_of(paste0("obs_disability_w", base:end)),
-			dplyr::all_of(paste0("eq_inc_w", base:end)),
-			dplyr::all_of(paste0("emp_status_w", base:end)),
-			dplyr::all_of(paste0("remoteness_area_w", base:end)),
-			dplyr::all_of(paste0("marital_status_w", base:end)),
+			dplyr::all_of(paste0("disability_w", base:(end - 1))),
+			dplyr::all_of(paste0("obs_disability_w", base:(end - 1))),
+			dplyr::all_of(paste0("eq_inc_w", base:(end - 1))),
+			dplyr::all_of(paste0("emp_status_w", base:(end - 1))),
+			dplyr::all_of(paste0("remoteness_area_w", base:(end - 1))),
+			dplyr::all_of(paste0("marital_status_w", base:(end - 1))),
 			outcome,
-			dplyr::all_of(paste0("C_", base:end)),
+			dplyr::all_of(paste0("C_", base:(end - 1))),
 			exclude_flag,
 			exclude_reason
 		)
@@ -148,7 +147,7 @@ process_cohort_data <- function(
 
 	all_covs <- c(
 		baseline_vars,
-		unlist(purrr::map(base:end, ~ paste0(tv_var_stems, .x)))
+		unlist(purrr::map(base:(end - 1), ~ paste0(tv_var_stems, .x)))
 	)
 
 	list(
